@@ -30,7 +30,7 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Deploy to Dokploy
         uses: fongfan999/github-actions/dokploy-deploy@main
