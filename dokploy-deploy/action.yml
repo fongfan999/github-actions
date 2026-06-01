@@ -65,7 +65,7 @@ runs:
         echo "sha_short=${GITHUB_SHA:0:7}" >> $GITHUB_OUTPUT
 
     - name: Build and push Docker image
-      uses: docker/build-push-action@v6
+      uses: docker/build-push-action@v7
       with:
         context: ${{ inputs.context }}
         file: ${{ inputs.file }}
