@@ -12,6 +12,9 @@ inputs:
   image_name:
     description: 'Docker image name (defaults to repository name in lowercase)'
     required: false
+  tags:
+    description: 'Image tags to push, one per line or comma-separated (defaults to latest and the short commit SHA)'
+    required: false
   registry:
     description: 'Docker registry'
     required: false
@@ -52,17 +55,27 @@ runs:
         username: ${{ inputs.username }}
         password: ${{ inputs.password }}
 
-    - name: Set lowercase repository name and SHA
+    - name: Resolve image name and tags
       id: meta
       shell: bash
+      env:
+        IMAGE_NAME: ${{ inputs.image_name }}
+        REGISTRY: ${{ inputs.registry }}
+        TAGS: ${{ inputs.tags }}
       run: |
-        if [ -z "${{ inputs.image_name }}" ]; then
-          REPO_NAME="${GITHUB_REPOSITORY,,}"
-        else
-          REPO_NAME="${{ inputs.image_name }}"
-        fi
-        echo "repo=${REPO_NAME}" >> $GITHUB_OUTPUT
-        echo "sha_short=${GITHUB_SHA:0:7}" >> $GITHUB_OUTPUT
+        # Registries reject uppercase image names
+        REPO_NAME=$(printf '%s' "${IMAGE_NAME:-$GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
+        TAGS="${TAGS:-latest,${GITHUB_SHA:0:7}}"
+        {
+          echo "repo=${REPO_NAME}"
+          echo "tags<<__DOKPLOY_TAGS__"
+          printf '%s\n' "$TAGS" | tr ',' '\n' | while read -r tag; do
+            if [ -n "$tag" ]; then
+              echo "${REGISTRY}/${REPO_NAME}:${tag}"
+            fi
+          done
+          echo "__DOKPLOY_TAGS__"
+        } >> "$GITHUB_OUTPUT"
 
     - name: Build and push Docker image
       uses: docker/build-push-action@v7
@@ -70,12 +83,10 @@ runs:
         context: ${{ inputs.context }}
         file: ${{ inputs.file }}
         push: true
-        tags: |
-          ${{ inputs.registry }}/${{ steps.meta.outputs.repo }}:latest
-          ${{ inputs.registry }}/${{ steps.meta.outputs.repo }}:${{ steps.meta.outputs.sha_short }}
+        tags: ${{ steps.meta.outputs.tags }}
         platforms: ${{ inputs.platforms }}
-        cache-from: type=gha
-        cache-to: type=gha,mode=max
+        cache-from: type=gha,scope=${{ steps.meta.outputs.repo }}
+        cache-to: type=gha,mode=max,scope=${{ steps.meta.outputs.repo }}
         no-cache: ${{ inputs.no_cache }}
         build-args: ${{ inputs.build_args }}
 
@@ -83,21 +94,41 @@ runs:
       shell: bash
       env:
         DEPLOY_HOOK_URL: ${{ inputs.deploy_hook_url }}
+        COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
       run: |
         echo "Triggering Dokploy deployment..."
-        COMMIT_MESSAGE=$(git log -1 --pretty=%B)
+        # head_commit only exists on push events
+        if [ -z "$COMMIT_MESSAGE" ]; then
+          COMMIT_MESSAGE=$(git log -1 --pretty=%B 2>/dev/null || echo "Deploy ${GITHUB_SHA:0:7}")
+        fi
         PAYLOAD=$(jq -n \
           --arg ref "${GITHUB_REF}" \
           --arg id "${GITHUB_SHA}" \
           --arg message "$COMMIT_MESSAGE" \
           '{ref: $ref, head_commit: {id: $id, message: $message}}')
-        curl -X POST \
+
+        RESPONSE_FILE=$(mktemp)
+        if ! STATUS=$(curl -sS -X POST \
+          --connect-timeout 10 \
+          --max-time 60 \
+          -o "$RESPONSE_FILE" \
+          -w '%{http_code}' \
           -H "Content-Type: application/json" \
           -H "X-GitHub-Event: push" \
           -d "$PAYLOAD" \
-          "$DEPLOY_HOOK_URL" || echo "Webhook failed, but continuing..."
+          "$DEPLOY_HOOK_URL"); then
+          echo "::error::Could not get a response from the Dokploy webhook"
+          exit 1
+        fi
 
-    - name: Deploy done
-      shell: bash
-      run: |
-        echo "Deploy done"
+        echo "Dokploy responded with HTTP ${STATUS}:"
+        cat "$RESPONSE_FILE"
+        echo
+
+        # Dokploy rejects deployments with 301 (e.g. "Branch Not Match"),
+        # which curl --fail does not treat as an error
+        if [[ "$STATUS" != 2* ]]; then
+          echo "::error::Dokploy did not accept the deployment (HTTP ${STATUS})"
+          exit 1
+        fi
+        echo "Deployment queued in Dokploy"

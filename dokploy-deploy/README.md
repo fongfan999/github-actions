@@ -46,12 +46,27 @@ jobs:
 | `context` | Docker build context | No | `.` |
 | `file` | Path to the Dockerfile | No | `./Dockerfile` |
 | `image_name` | Docker image name (defaults to repository name in lowercase) | No | `${GITHUB_REPOSITORY,,}` |
+| `tags` | Image tags to push, one per line or comma-separated. Replaces the defaults | No | `latest` and the short commit SHA |
 | `registry` | Docker registry | No | `ghcr.io` |
 | `username` | Username for Docker registry | No | `${{ github.actor }}` |
 | `password` | Password/Token for Docker registry | No | `${{ github.token }}` |
 | `no_cache` | Disable Docker cache (`true` or `false`) | No | `false` |
 | `platforms` | Target platforms for build | No | `linux/amd64` |
 | `build_args` | List of custom build-time variables (one per line) | No | N/A |
+
+## Deploying Multiple Environments
+
+By default every run pushes `latest`, whichever branch it runs on. For Docker-image apps Dokploy does not check the branch, so give each environment its own tag and set the matching image tag in Dokploy:
+
+```yaml
+      - name: Deploy staging
+        uses: fongfan999/github-actions/dokploy-deploy@main
+        with:
+          deploy_hook_url: ${{ secrets.DOKPLOY_STAGING_HOOK_URL }}
+          tags: |
+            staging
+            ${{ github.sha }}
+```
 
 ## Webhook Payload Structure
 
@@ -68,3 +83,5 @@ This action triggers the Dokploy webhook by sending a `POST` request with the `X
 ```
 
 This mirrors a GitHub webhook payload, allowing Dokploy to pull and deploy the correct image.
+
+The step fails if Dokploy cannot be reached or responds with anything other than a 2xx status, and prints Dokploy's response. A successful step means the deployment was **queued**; check Dokploy for the final result.
