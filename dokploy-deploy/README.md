@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Deploy to Dokploy
-        uses: fongfan999/github-actions/dokploy-deploy@main
+        uses: fongfan999/github-actions/dokploy-deploy@v1.1.0
         with:
           deploy_hook_url: ${{ secrets.DOKPLOY_DEPLOY_HOOK_URL }}
 ```
@@ -60,7 +60,7 @@ By default every run pushes `latest`, whichever branch it runs on. For Docker-im
 
 ```yaml
       - name: Deploy staging
-        uses: fongfan999/github-actions/dokploy-deploy@main
+        uses: fongfan999/github-actions/dokploy-deploy@v1.1.0
         with:
           deploy_hook_url: ${{ secrets.DOKPLOY_STAGING_HOOK_URL }}
           tags: |
